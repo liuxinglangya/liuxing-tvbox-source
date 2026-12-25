@@ -1,0 +1,56 @@
+name: TVBox Maintenance
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'official.json'
+      - '.github/workflows/tvbox-maintenance.yml'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-backup:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate TVBox JSON
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("official.json")
+
+          if not path.is_file():
+              raise SystemExit("ERROR: official.json not found")
+
+          with path.open("r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          if not isinstance(data, dict):
+              raise SystemExit("ERROR: JSON root must be an object")
+
+          if not isinstance(data.get("sites"), list):
+              raise SystemExit("ERROR: sites must be a list")
+
+          if len(data["sites"]) == 0:
+              raise SystemExit("ERROR: sites is empty")
+
+          print("TVBox JSON validation passed")
+          print("Sites:", len(data["sites"]))
+          PY
+
+      - name: Backup valid configuration
+        uses: actions/upload-artifact@v4
+        with:
+          name: tvbox-valid-config
+          path: official.json
+          retention-days: 30
