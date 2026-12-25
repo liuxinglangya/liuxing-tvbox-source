@@ -1,0 +1,71 @@
+name: TVBox Safe Deploy
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'official.json'
+      - '.github/workflows/tvbox-deploy.yml'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: tvbox-pages
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate JSON
+        run: |
+          python3 - <<'PY'
+          import json
+
+          with open("official.json", encoding="utf-8") as f:
+              data = json.load(f)
+
+          if not isinstance(data, dict):
+              raise ValueError("JSON root must be an object")
+
+          sites = data.get("sites")
+
+          if not isinstance(sites, list) or not sites:
+              raise ValueError("sites must be a non-empty list")
+
+          print("TVBox configuration valid")
+          print("Sites:", len(sites))
+          PY
+
+      - name: Prepare Pages files
+        run: |
+          mkdir -p public
+          cp official.json public/official.json
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  deploy:
+    needs: validate
+    runs-on: ubuntu-latest
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
