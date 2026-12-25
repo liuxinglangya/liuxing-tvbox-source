@@ -46,6 +46,119 @@ jobs:
           print("TVBox configuration valid")
           print("Sites:", len(sites))
           PY
+      - name: Check TVBox interfaces
+        run: |
+          python3 - <<'PY'
+          import json
+          import urllib.request
+          import urllib.error
+          from urllib.parse import urlparse
+          from concurrent.futures import ThreadPoolExecutor
+
+          with open("official.json", encoding="utf-8") as f:
+              config = json.load(f)
+
+          sites = config.get("sites", [])
+
+          results = []
+          keys = set()
+          duplicates = []
+
+          for site in sites:
+              key = site.get("key", "")
+
+              if key in keys:
+                  duplicates.append(key)
+
+              keys.add(key)
+
+          if duplicates:
+              raise SystemExit(
+                  "Duplicate site keys: " +
+                  ", ".join(duplicates)
+              )
+
+          def check(site):
+              name = site.get("name", "Unknown")
+              api = site.get("api", "")
+
+              if not isinstance(api, str):
+                  return name, "SKIPPED", "Non-string API"
+
+              if api.startswith("csp_"):
+                  return name, "CSP", "Requires TVBox Spider"
+
+              parsed = urlparse(api)
+
+              if parsed.scheme not in ("http", "https"):
+                  return name, "SKIPPED", "Not HTTP URL"
+
+              try:
+                  request = urllib.request.Request(
+                      api,
+                      headers={
+                          "User-Agent": "Mozilla/5.0",
+                          "Accept": "*/*"
+                      }
+                  )
+
+                  with urllib.request.urlopen(
+                      request,
+                      timeout=8
+                  ) as response:
+                      status = response.status
+
+                  if 200 <= status < 400:
+                      return name, "OK", str(status)
+
+                  return name, "FAILED", str(status)
+
+              except Exception as error:
+                  return name, "FAILED", str(error)[:120]
+
+          with ThreadPoolExecutor(max_workers=5) as executor:
+              results = list(executor.map(check, sites))
+
+          lines = [
+              "# TVBox Interface Check",
+              "",
+              "| Site | Status | Detail |",
+              "|---|---|---|"
+          ]
+
+          for name, status, detail in results:
+              name = str(name).replace("|", "/")
+              detail = str(detail).replace("|", "/")
+              lines.append(
+                  f"| {name} | {status} | {detail} |"
+              )
+
+          with open(
+              "interface-report.md",
+              "w",
+              encoding="utf-8"
+          ) as f:
+              f.write("\n".join(lines) + "\n")
+
+          total = len(results)
+          ok = sum(r[1] == "OK" for r in results)
+          failed = sum(r[1] == "FAILED" for r in results)
+          csp = sum(r[1] == "CSP" for r in results)
+
+          print("Total:", total)
+          print("HTTP OK:", ok)
+          print("HTTP Failed:", failed)
+          print("CSP:", csp)
+
+          print("Interface check completed")
+          PY
+
+      - name: Upload interface report
+        uses: actions/upload-artifact@v4
+        with:
+          name: tvbox-interface-report
+          path: interface-report.md
+          retention-days: 30
 
       - name: Prepare Pages files
         run: |
