@@ -1,0 +1,125 @@
+name: TVBox Live Merge
+
+on:
+  workflow_dispatch:
+
+  schedule:
+    - cron: '0 */6 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tvbox-live-merge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download and merge live sources
+        run: |
+          python3 - <<'PY'
+          import urllib.request
+          from pathlib import Path
+
+          SOURCES = [
+              "http://8.138.7.223/live.txt",
+          ]
+
+          channels = []
+          seen = set()
+          downloaded = 0
+
+          for source in SOURCES:
+              print("Downloading:", source)
+
+              try:
+                  req = urllib.request.Request(
+                      source,
+                      headers={
+                          "User-Agent": "Mozilla/5.0"
+                      }
+                  )
+
+                  with urllib.request.urlopen(
+                      req,
+                      timeout=20
+                  ) as response:
+                      raw = response.read(5 * 1024 * 1024 + 1)
+
+                  if len(raw) > 5 * 1024 * 1024:
+                      raise ValueError("Source too large")
+
+                  text = raw.decode("utf-8-sig")
+
+                  downloaded += 1
+
+              except Exception as e:
+                  print("Download failed:", e)
+                  continue
+
+              for line in text.splitlines():
+                  line = line.strip()
+
+                  if not line:
+                      continue
+
+                  if line.startswith("#"):
+                      continue
+
+                  if "," not in line:
+                      continue
+
+                  name, url = line.split(",", 1)
+
+                  name = name.strip()
+                  url = url.strip()
+
+                  if url == "#genre#":
+                      continue
+
+                  if not name or not url:
+                      continue
+
+                  if not (
+                      url.startswith("http://")
+                      or url.startswith("https://")
+                      or url.startswith("rtmp://")
+                      or url.startswith("rtsp://")
+                      or url.startswith("rtp://")
+                      or url.startswith("udp://")
+                  ):
+                      continue
+
+                  key = (name, url)
+
+                  if key in seen:
+                      continue
+
+                  seen.add(key)
+                  channels.append((name, url))
+
+          if downloaded == 0:
+              raise SystemExit("All sources failed")
+
+          if not channels:
+              raise SystemExit("No valid channels found")
+
+          output = Path("live.txt")
+
+          content = "\n".join(
+              f"{name},{url}"
+              for name, url in channels
+          ) + "\n"
+
+          output.write_text(
+              content,
+              encoding="utf-8"
+          )
+
+          print
