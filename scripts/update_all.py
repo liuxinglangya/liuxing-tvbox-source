@@ -431,4 +431,5 @@ def update_live():
     ))
 
     # 超过检测上限时不放弃整次更新
-    probe_urls =
+    probe_urls = urls[:MAX_TOTAL_PROBES]
+
