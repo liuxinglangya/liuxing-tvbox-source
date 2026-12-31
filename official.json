@@ -3005,5 +3005,15 @@
         "User-Agent": "bingcha/1.1 (mianfeifenxiang) "
       }
     }
+    ],
+  "lives": [
+    {
+      "name": "流星琅琊直播",
+      "type": 0,
+      "url": "https://raw.githubusercontent.com/liuxinglangya/liuxing-tvbox-source/main/live.txt",
+      "playerType": 1
+    }
   ]
+}
+
 }
