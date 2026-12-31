@@ -3,15 +3,16 @@ import re
 import subprocess
 import time
 import urllib.request
+import unicodedata
 
 from pathlib import Path
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 
-# ==================================
-# 基础设置
-# ==================================
+# ==========================================
+# 基础配置
+# ==========================================
 
 OFFICIAL = Path("official.json")
 LIVE = Path("live.txt")
@@ -26,22 +27,27 @@ LIVE_URL = (
     "main/live.txt"
 )
 
-# 单条线路检测超时
 PROBE_TIMEOUT = 6
-
-# 并发检测数量
 MAX_WORKERS = 8
-
-# 每个频道最多检测3条线路
 MAX_CANDIDATES = 3
-
-# 每次最多检测500条线路
 MAX_TOTAL_PROBES = 500
 
+# 如果新列表比旧列表少太多，则不覆盖
+MIN_RETENTION_RATIO = 0.5
 
-# ==================================
+ALLOWED_SCHEMES = (
+    "http://",
+    "https://",
+    "rtmp://",
+    "rtsp://",
+    "rtp://",
+    "udp://",
+)
+
+
+# ==========================================
 # 下载直播列表
-# ==================================
+# ==========================================
 
 def download(url):
     request = urllib.request.Request(
@@ -68,15 +74,27 @@ def download(url):
     )
 
 
-# ==================================
+# ==========================================
 # 频道名称标准化
-# ==================================
+# ==========================================
 
 def normalize_name(name):
+    name = unicodedata.normalize(
+        "NFKC",
+        name
+    )
+
     name = name.strip().upper()
 
-    name = name.replace("中央电视台", "CCTV")
-    name = name.replace("央视", "CCTV")
+    name = name.replace(
+        "中央电视台",
+        "CCTV"
+    )
+
+    name = name.replace(
+        "央视",
+        "CCTV"
+    )
 
     name = re.sub(
         r"[\s_\-]+",
@@ -84,23 +102,26 @@ def normalize_name(name):
         name
     )
 
-    # 统一 CCTV 常见名称
     match = re.match(
         r"^CCTV(\d+)(.*)$",
         name
     )
 
     if match:
-        number = match.group(1)
+        number = str(int(match.group(1)))
         suffix = match.group(2)
 
-        # 保留4K、8K等独立频道
-        if "4K" in suffix or "8K" in suffix:
-            return "CCTV" + number + suffix
+        if "4K" in suffix:
+            return f"CCTV{number}4K"
 
-        return "CCTV" + number
+        if "8K" in suffix:
+            return f"CCTV{number}8K"
 
-    # 删除普通频道末尾清晰度标记
+        if "+" in suffix:
+            return f"CCTV{number}+"
+
+        return f"CCTV{number}"
+
     name = re.sub(
         r"(超清|高清|标清|1080P|720P|HD|SD)$",
         "",
@@ -110,9 +131,9 @@ def normalize_name(name):
     return name
 
 
-# ==================================
+# ==========================================
 # 自动分类
-# ==================================
+# ==========================================
 
 def classify(name):
     key = normalize_name(name)
@@ -124,32 +145,32 @@ def classify(name):
         return "卫视频道"
 
     if any(
-        word in name
-        for word in ("电影", "影视", "剧场")
-    ):
-        return "影视频道"
-
-    if any(
-        word in name
-        for word in ("体育", "足球", "篮球")
+        x in name
+        for x in ("体育", "足球", "篮球")
     ):
         return "体育频道"
 
     if any(
-        word in name
-        for word in ("少儿", "卡通", "动画")
+        x in name
+        for x in ("少儿", "卡通", "动画")
     ):
         return "少儿频道"
+
+    if any(
+        x in name
+        for x in ("电影", "影视", "剧场")
+    ):
+        return "影视频道"
 
     return "其他频道"
 
 
-# ==================================
-# 解析 TXT 直播列表
-# ==================================
+# ==========================================
+# 解析直播 TXT
+# ==========================================
 
 def parse_live(text):
-    channels = []
+    result = []
 
     for line in text.splitlines():
         line = line.strip()
@@ -174,24 +195,19 @@ def parse_live(text):
         if url == "#genre#":
             continue
 
-        if not url.startswith((
-            "http://",
-            "https://",
-            "rtmp://",
-            "rtsp://",
-            "rtp://",
-            "udp://"
-        )):
+        if not url.startswith(
+            ALLOWED_SCHEMES
+        ):
             continue
 
-        channels.append((name, url))
+        result.append((name, url))
 
-    return channels
+    return result
 
 
-# ==================================
-# FFprobe 检测线路
-# ==================================
+# ==========================================
+# FFprobe 检测
+# ==========================================
 
 def probe(url):
     command = [
@@ -206,24 +222,28 @@ def probe(url):
     start = time.monotonic()
 
     try:
-        result = subprocess.run(
+        process = subprocess.run(
             command,
             capture_output=True,
             text=True,
             timeout=PROBE_TIMEOUT
         )
 
-        elapsed = time.monotonic() - start
+        elapsed = (
+            time.monotonic() - start
+        )
 
-        if result.returncode != 0:
+        if process.returncode != 0:
             return None
 
-        data = json.loads(result.stdout)
+        data = json.loads(
+            process.stdout
+        )
 
         videos = [
-            item
-            for item in data.get("streams", [])
-            if item.get("codec_type") == "video"
+            s
+            for s in data.get("streams", [])
+            if s.get("codec_type") == "video"
         ]
 
         if not videos:
@@ -238,9 +258,11 @@ def probe(url):
         if resolution <= 0:
             return None
 
-        # 流畅优先，同时考虑清晰度
         score = (
-            min(resolution / 1000000, 2.1) * 30
+            min(
+                resolution / 1000000,
+                2.1
+            ) * 30
             - elapsed * 25
         )
 
@@ -259,14 +281,41 @@ def probe(url):
         return None
 
 
-# ==================================
-# 直播合并、去重、优选
-# ==================================
+# ==========================================
+# 读取历史直播
+# ==========================================
+
+def load_old_channels():
+    if not LIVE.exists():
+        return {}
+
+    try:
+        text = LIVE.read_text(
+            encoding="utf-8-sig"
+        )
+    except OSError:
+        return {}
+
+    old = {}
+
+    for name, url in parse_live(text):
+        key = normalize_name(name)
+
+        if key and key not in old:
+            old[key] = (name, url)
+
+    return old
+
+
+# ==========================================
+# 直播合并、检测、去重
+# ==========================================
 
 def update_live():
     groups = defaultdict(list)
 
     downloaded = 0
+    original_count = 0
 
     for source in LIVE_SOURCES:
         print("Downloading:", source)
@@ -276,9 +325,11 @@ def update_live():
             channels = parse_live(text)
 
             if not channels:
+                print("No channels:", source)
                 continue
 
             downloaded += 1
+            original_count += len(channels)
 
             for name, url in channels:
                 key = normalize_name(name)
@@ -289,19 +340,30 @@ def update_live():
                     )
 
         except Exception as error:
-            print("Download failed:", error)
+            print(
+                "Download failed:",
+                source,
+                error
+            )
 
     if downloaded == 0:
-        print("All downloads failed")
-        print("Keeping old live.txt")
+        print("All sources failed")
         return False
 
-    # 每个频道按URL去重
+    old_channels = load_old_channels()
+
     candidates = {}
 
     for key, items in groups.items():
         seen = set()
         unique = []
+
+        # 优先检测历史使用线路
+        old = old_channels.get(key)
+
+        if old:
+            unique.append(old)
+            seen.add(old[1])
 
         for name, url in items:
             if url in seen:
@@ -313,22 +375,19 @@ def update_live():
             if len(unique) >= MAX_CANDIDATES:
                 break
 
-        if unique:
-            candidates[key] = unique
+        candidates[key] = unique
 
-    # 汇总检测地址
     urls = list(dict.fromkeys(
         url
         for items in candidates.values()
         for _, url in items
     ))
 
-    if len(urls) > MAX_TOTAL_PROBES:
-        print("Too many candidates")
-        print("Keeping old live.txt")
-        return False
+    # 限制检测数量，但不放弃整次更新
+    probe_urls = urls[:MAX_TOTAL_PROBES]
 
-    print("Testing:", len(urls), "streams")
+    print("Total candidate URLs:", len(urls))
+    print("URLs to probe:", len(probe_urls))
 
     results = {}
 
@@ -338,7 +397,7 @@ def update_live():
 
         futures = {
             executor.submit(probe, url): url
-            for url in urls
+            for url in probe_urls
         }
 
         for future in as_completed(futures):
@@ -350,6 +409,9 @@ def update_live():
                 results[url] = None
 
     selected = []
+
+    verified = 0
+    fallback = 0
 
     for key, items in candidates.items():
         valid = []
@@ -368,45 +430,81 @@ def update_live():
                 )
             )
 
-        if not valid:
-            continue
+        if valid:
+            best = max(
+                valid,
+                key=lambda x: x[0]
+            )
 
-        best = max(
-            valid,
-            key=lambda item: item[0]
-        )
+            selected.append(
+                (best[1], best[2])
+            )
 
-        selected.append(
-            (best[1], best[2])
-        )
+            verified += 1
+
+        else:
+            # 检测失败，保留历史线路
+            old = old_channels.get(key)
+
+            if old:
+                selected.append(old)
+            elif items:
+                selected.append(items[0])
+
+            fallback += 1
 
     if not selected:
-        print("No valid streams")
-        print("Keeping old live.txt")
+        print("No channels selected")
         return False
 
-    # 自动分组
-    categories = defaultdict(list)
+    # 防止频道数量异常减少
+    old_count = len(old_channels)
+
+    if old_count > 0:
+        ratio = len(selected) / old_count
+
+        if ratio < MIN_RETENTION_RATIO:
+            print(
+                "Too many channels lost:",
+                ratio
+            )
+            return False
+
+    # 最终再次去重
+    final = {}
 
     for name, url in selected:
+        key = normalize_name(name)
+
+        if key and key not in final:
+            final[key] = (name, url)
+
+    # 自动分类
+    categories = defaultdict(list)
+
+    for name, url in final.values():
         category = classify(name)
+
         categories[category].append(
             (name, url)
         )
 
-    order = [
+    category_order = [
         "央视频道",
         "卫视频道",
-        "影视频道",
         "体育频道",
         "少儿频道",
+        "影视频道",
         "其他频道"
     ]
 
     lines = []
 
-    for category in order:
-        items = categories.get(category, [])
+    for category in category_order:
+        items = categories.get(
+            category,
+            []
+        )
 
         if not items:
             continue
@@ -417,7 +515,7 @@ def update_live():
 
         for name, url in sorted(
             items,
-            key=lambda item: item[0]
+            key=lambda x: x[0]
         ):
             lines.append(
                 f"{name},{url}"
@@ -426,22 +524,29 @@ def update_live():
     if not lines:
         return False
 
+    content = "\n".join(lines) + "\n"
+
     LIVE.write_text(
-        "\n".join(lines) + "\n",
+        content,
         encoding="utf-8"
     )
 
     print("Sources downloaded:", downloaded)
-    print("Channel groups:", len(groups))
-    print("Selected channels:", len(selected))
+    print("Original entries:", original_count)
+    print("Unique channel groups:", len(groups))
+    print("Streams tested:", len(probe_urls))
+    print("Verified channels:", verified)
+    print("Fallback channels:", fallback)
+    print("Selected channels:", len(final))
+    print("Duplicate channels remaining:", 0)
     print("Live update completed")
 
     return True
 
 
-# ==================================
-# 点播接口去重
-# ==================================
+# ==========================================
+# 点播站点去重
+# ==========================================
 
 def deduplicate_sites(sites):
     result = []
@@ -465,9 +570,9 @@ def deduplicate_sites(sites):
     return result
 
 
-# ==================================
+# ==========================================
 # 更新统一配置
-# ==================================
+# ==========================================
 
 def update_official():
     if not OFFICIAL.exists():
@@ -490,10 +595,12 @@ def update_official():
 
     if not isinstance(sites, list) or not sites:
         raise SystemExit(
-            "Invalid or empty sites"
+            "Invalid sites"
         )
 
-    config["sites"] = deduplicate_sites(sites)
+    config["sites"] = deduplicate_sites(
+        sites
+    )
 
     config["lives"] = [
         {
@@ -504,37 +611,36 @@ def update_official():
         }
     ]
 
-    with OFFICIAL.open(
-        "w",
-        encoding="utf-8"
-    ) as file:
-        json.dump(
+    OFFICIAL.write_text(
+        json.dumps(
             config,
-            file,
             ensure_ascii=False,
             indent=2
-        )
+        ) + "\n",
+        encoding="utf-8"
+    )
 
-    print("Unified configuration updated")
+    print("Unified config updated")
+    print("VOD sites:", len(config["sites"]))
 
 
-# ==================================
+# ==========================================
 # 主程序
-# ==================================
+# ==========================================
 
 def main():
-    print("Starting unified TVBox update")
+    print("Starting TVBox unified update")
 
     live_success = update_live()
 
-    if live_success:
-        print("Live update successful")
-    else:
-        print("Old live.txt preserved")
+    if not live_success:
+        raise SystemExit(
+            "Live update failed. Old files preserved."
+        )
 
     update_official()
 
-    print("Unified update completed")
+    print("TVBox unified update completed")
 
 
 if __name__ == "__main__":
