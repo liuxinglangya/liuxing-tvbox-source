@@ -10,10 +10,6 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 
-# ==========================================
-# 基础配置
-# ==========================================
-
 OFFICIAL = Path("official.json")
 LIVE = Path("live.txt")
 
@@ -55,10 +51,6 @@ ALLOWED_SCHEMES = (
 )
 
 
-# ==========================================
-# 下载直播源
-# ==========================================
-
 def download(url):
     request = urllib.request.Request(
         url,
@@ -79,10 +71,6 @@ def download(url):
         errors="replace"
     )
 
-
-# ==========================================
-# 频道名称标准化
-# ==========================================
 
 def normalize_name(name):
     name = unicodedata.normalize(
@@ -111,13 +99,11 @@ def normalize_name(name):
 
         return f"CCTV{number}"
 
-    name = re.sub(
+    return re.sub(
         r"(超清|高清|标清|1080P|720P|HD|SD)$",
         "",
         name
     )
-
-    return name
 
 
 def display_name(name):
@@ -131,10 +117,6 @@ def display_name(name):
 
     return name.strip()
 
-
-# ==========================================
-# 自然数字排序
-# ==========================================
 
 def natural_sort_key(name):
     text = unicodedata.normalize(
@@ -150,10 +132,6 @@ def natural_sort_key(name):
         for part in parts
     )
 
-
-# ==========================================
-# 频道分类
-# ==========================================
 
 def classify(name):
     key = normalize_name(name)
@@ -185,20 +163,13 @@ def classify(name):
     return "其他频道"
 
 
-# ==========================================
-# 解析直播列表
-# ==========================================
-
 def parse_live(text):
     channels = []
 
     for line in text.splitlines():
         line = line.strip()
 
-        if not line:
-            continue
-
-        if line.startswith("#"):
+        if not line or line.startswith("#"):
             continue
 
         if "," not in line:
@@ -224,10 +195,6 @@ def parse_live(text):
 
     return channels
 
-
-# ==========================================
-# FFprobe 检测
-# ==========================================
 
 def probe(url):
     command = [
@@ -279,11 +246,7 @@ def probe(url):
             - elapsed * 25
         )
 
-        return {
-            "score": score,
-            "resolution": resolution,
-            "elapsed": elapsed,
-        }
+        return score
 
     except (
         subprocess.TimeoutExpired,
@@ -293,10 +256,6 @@ def probe(url):
     ):
         return None
 
-
-# ==========================================
-# 读取历史直播频道
-# ==========================================
 
 def load_old_channels():
     if not LIVE.is_file():
@@ -316,10 +275,6 @@ def load_old_channels():
 
     return old
 
-
-# ==========================================
-# 点播接口去重
-# ==========================================
 
 def deduplicate_sites(sites):
     result = []
@@ -343,16 +298,11 @@ def deduplicate_sites(sites):
     return result
 
 
-# ==========================================
-# 生成精简直播列表
-# ==========================================
-
 def build_live_content(selected):
     categories = defaultdict(list)
 
     for name, url in selected:
         category = classify(name)
-
         categories[category].append(
             (display_name(name), url)
         )
@@ -372,7 +322,6 @@ def build_live_content(selected):
         )
 
         limit = CATEGORY_LIMITS[category]
-
         remaining = MAX_OUTPUT_CHANNELS - count
 
         items = items[:min(limit, remaining)]
@@ -389,13 +338,8 @@ def build_live_content(selected):
     return "\n".join(lines) + "\n", count
 
 
-# ==========================================
-# 直播合并去重
-# ==========================================
-
 def update_live():
     groups = defaultdict(list)
-
     downloaded = 0
     original_count = 0
 
@@ -419,12 +363,7 @@ def update_live():
                     groups[key].append((name, url))
 
         except Exception as error:
-            print(
-                "Download failed:",
-                source,
-                error,
-                flush=True
-            )
+            print("Download failed:", error)
 
     if downloaded == 0:
         raise RuntimeError(
@@ -433,7 +372,6 @@ def update_live():
 
     old_channels = load_old_channels()
 
-    # 按分类和频道名称排序
     ordered_keys = sorted(
         groups,
         key=lambda key: (
@@ -444,7 +382,6 @@ def update_live():
         )
     )
 
-    # 先精简频道，再检测线路
     selected_keys = []
     category_counts = defaultdict(int)
 
@@ -465,7 +402,6 @@ def update_live():
             "Too few channel groups"
         )
 
-    # 每个频道最多保留3条候选线路
     candidates = {}
 
     for key in selected_keys:
@@ -490,7 +426,6 @@ def update_live():
         if unique:
             candidates[key] = unique
 
-    # 收集待检测线路
     probe_urls = []
     seen_urls = set()
 
@@ -508,7 +443,6 @@ def update_live():
         flush=True
     )
 
-    # 并发检测
     results = {}
 
     with ThreadPoolExecutor(
@@ -532,23 +466,15 @@ def update_live():
     verified = 0
     fallback = 0
 
-    # 每个频道选择最佳线路
     for key in selected_keys:
         items = candidates.get(key, [])
-
         valid = []
 
         for name, url in items:
-            result = results.get(url)
+            score = results.get(url)
 
-            if result is not None:
-                valid.append(
-                    (
-                        result["score"],
-                        name,
-                        url
-                    )
-                )
+            if score is not None:
+                valid.append((score, name, url))
 
         if valid:
             best = max(
@@ -572,7 +498,6 @@ def update_live():
 
             fallback += 1
 
-    # 最终再次去重
     final = {}
 
     for name, url in selected:
@@ -600,7 +525,6 @@ def update_live():
             "Empty live output"
         )
 
-    # 使用临时文件安全替换
     temporary = LIVE.with_name(
         "live.txt.tmp"
     )
@@ -621,10 +545,6 @@ def update_live():
     print("Final channel count:", channel_count)
     print("Live update completed", flush=True)
 
-
-# ==========================================
-# 更新统一配置
-# ==========================================
 
 def update_official():
     if not OFFICIAL.is_file():
@@ -693,10 +613,6 @@ def update_official():
         flush=True
     )
 
-
-# ==========================================
-# 主程序
-# ==========================================
 
 def main():
     print(
