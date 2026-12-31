@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'official.json'
+      - 'live.txt'
       - '.github/workflows/tvbox-maintenance.yml'
 
   workflow_dispatch:
@@ -21,36 +22,80 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate TVBox JSON
+      - name: Validate TVBox configuration
         run: |
           python3 - <<'PY'
           import json
           from pathlib import Path
 
-          path = Path("official.json")
+          config_path = Path("official.json")
+          live_path = Path("live.txt")
 
-          if not path.is_file():
-              raise SystemExit("ERROR: official.json not found")
+          if not config_path.is_file():
+              raise SystemExit(
+                  "ERROR: official.json not found"
+              )
 
-          with path.open("r", encoding="utf-8") as f:
+          with config_path.open(
+              "r",
+              encoding="utf-8"
+          ) as f:
               data = json.load(f)
 
           if not isinstance(data, dict):
-              raise SystemExit("ERROR: JSON root must be an object")
+              raise SystemExit(
+                  "ERROR: JSON root must be an object"
+              )
 
-          if not isinstance(data.get("sites"), list):
-              raise SystemExit("ERROR: sites must be a list")
+          sites = data.get("sites")
 
-          if len(data["sites"]) == 0:
-              raise SystemExit("ERROR: sites is empty")
+          if not isinstance(sites, list):
+              raise SystemExit(
+                  "ERROR: sites must be a list"
+              )
 
-          print("TVBox JSON validation passed")
-          print("Sites:", len(data["sites"]))
+          if not sites:
+              raise SystemExit(
+                  "ERROR: sites is empty"
+              )
+
+          lives = data.get("lives")
+
+          if not isinstance(lives, list):
+              raise SystemExit(
+                  "ERROR: lives must be a list"
+              )
+
+          if not lives:
+              raise SystemExit(
+                  "ERROR: lives is empty"
+              )
+
+          if not live_path.is_file():
+              raise SystemExit(
+                  "ERROR: live.txt not found"
+              )
+
+          content = live_path.read_text(
+              encoding="utf-8-sig"
+          )
+
+          if not content.strip():
+              raise SystemExit(
+                  "ERROR: live.txt is empty"
+              )
+
+          print("TVBox validation passed")
+          print("VOD sites:", len(sites))
+          print("Live configurations:", len(lives))
+          print("Live lines:", len(content.splitlines()))
           PY
 
       - name: Backup valid configuration
         uses: actions/upload-artifact@v4
         with:
           name: tvbox-valid-config
-          path: official.json
+          path: |
+            official.json
+            live.txt
           retention-days: 30
