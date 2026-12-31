@@ -2,8 +2,8 @@ import json
 import re
 import subprocess
 import time
-import urllib.request
 import unicodedata
+import urllib.request
 
 from pathlib import Path
 from collections import defaultdict
@@ -32,8 +32,26 @@ MAX_WORKERS = 8
 MAX_CANDIDATES = 3
 MAX_TOTAL_PROBES = 500
 
-# 如果新列表比旧列表少太多，则不覆盖
-MIN_RETENTION_RATIO = 0.5
+MIN_OUTPUT_CHANNELS = 20
+MAX_OUTPUT_CHANNELS = 180
+
+CATEGORY_ORDER = [
+    "央视频道",
+    "卫视频道",
+    "体育频道",
+    "少儿频道",
+    "影视频道",
+    "其他频道",
+]
+
+CATEGORY_LIMITS = {
+    "央视频道": 40,
+    "卫视频道": 50,
+    "体育频道": 20,
+    "少儿频道": 15,
+    "影视频道": 25,
+    "其他频道": 30,
+}
 
 ALLOWED_SCHEMES = (
     "http://",
@@ -102,6 +120,7 @@ def normalize_name(name):
         name
     )
 
+    # 统一 CCTV 常见名称
     match = re.match(
         r"^CCTV(\d+)(.*)$",
         name
@@ -111,6 +130,7 @@ def normalize_name(name):
         number = str(int(match.group(1)))
         suffix = match.group(2)
 
+        # 保留独立的4K、8K频道
         if "4K" in suffix:
             return f"CCTV{number}4K"
 
@@ -132,6 +152,44 @@ def normalize_name(name):
 
 
 # ==========================================
+# 频道显示名称
+# ==========================================
+
+def display_name(name):
+    key = normalize_name(name)
+
+    if re.fullmatch(r"CCTV\d+", key):
+        return key
+
+    if re.fullmatch(r"CCTV\d+\+", key):
+        return key
+
+    if re.fullmatch(r"CCTV\d+(4K|8K)", key):
+        return key
+
+    return name.strip()
+
+
+# ==========================================
+# 自然数字排序
+# ==========================================
+
+def natural_sort_key(name):
+    text = unicodedata.normalize(
+        "NFKC",
+        name
+    ).upper()
+
+    parts = re.split(r"(\d+)", text)
+
+    return [
+        (0, int(part)) if part.isdigit()
+        else (1, part)
+        for part in parts
+    ]
+
+
+# ==========================================
 # 自动分类
 # ==========================================
 
@@ -145,20 +203,20 @@ def classify(name):
         return "卫视频道"
 
     if any(
-        x in name
-        for x in ("体育", "足球", "篮球")
+        word in name
+        for word in ("体育", "足球", "篮球")
     ):
         return "体育频道"
 
     if any(
-        x in name
-        for x in ("少儿", "卡通", "动画")
+        word in name
+        for word in ("少儿", "卡通", "动画")
     ):
         return "少儿频道"
 
     if any(
-        x in name
-        for x in ("电影", "影视", "剧场")
+        word in name
+        for word in ("电影", "影视", "剧场")
     ):
         return "影视频道"
 
@@ -166,19 +224,16 @@ def classify(name):
 
 
 # ==========================================
-# 解析直播 TXT
+# 解析 TXT 直播列表
 # ==========================================
 
 def parse_live(text):
-    result = []
+    channels = []
 
     for line in text.splitlines():
         line = line.strip()
 
-        if not line:
-            continue
-
-        if line.startswith("#"):
+        if not line or line.startswith("#"):
             continue
 
         if "," not in line:
@@ -195,18 +250,16 @@ def parse_live(text):
         if url == "#genre#":
             continue
 
-        if not url.startswith(
-            ALLOWED_SCHEMES
-        ):
+        if not url.startswith(ALLOWED_SCHEMES):
             continue
 
-        result.append((name, url))
+        channels.append((name, url))
 
-    return result
+    return channels
 
 
 # ==========================================
-# FFprobe 检测
+# FFprobe 检测线路
 # ==========================================
 
 def probe(url):
@@ -229,21 +282,17 @@ def probe(url):
             timeout=PROBE_TIMEOUT
         )
 
-        elapsed = (
-            time.monotonic() - start
-        )
+        elapsed = time.monotonic() - start
 
         if process.returncode != 0:
             return None
 
-        data = json.loads(
-            process.stdout
-        )
+        data = json.loads(process.stdout)
 
         videos = [
-            s
-            for s in data.get("streams", [])
-            if s.get("codec_type") == "video"
+            stream
+            for stream in data.get("streams", [])
+            if stream.get("codec_type") == "video"
         ]
 
         if not videos:
@@ -259,30 +308,27 @@ def probe(url):
             return None
 
         score = (
-            min(
-                resolution / 1000000,
-                2.1
-            ) * 30
+            min(resolution / 1000000, 2.1) * 30
             - elapsed * 25
         )
 
         return {
             "score": score,
             "resolution": resolution,
-            "elapsed": elapsed
+            "elapsed": elapsed,
         }
 
     except (
         subprocess.TimeoutExpired,
         json.JSONDecodeError,
         ValueError,
-        OSError
+        OSError,
     ):
         return None
 
 
 # ==========================================
-# 读取历史直播
+# 读取历史直播频道
 # ==========================================
 
 def load_old_channels():
@@ -308,7 +354,7 @@ def load_old_channels():
 
 
 # ==========================================
-# 直播合并、检测、去重
+# 直播合并、去重、优选
 # ==========================================
 
 def update_live():
@@ -325,7 +371,7 @@ def update_live():
             channels = parse_live(text)
 
             if not channels:
-                print("No channels:", source)
+                print("No valid channels:", source)
                 continue
 
             downloaded += 1
@@ -335,9 +381,7 @@ def update_live():
                 key = normalize_name(name)
 
                 if key:
-                    groups[key].append(
-                        (name, url)
-                    )
+                    groups[key].append((name, url))
 
         except Exception as error:
             print(
@@ -347,18 +391,19 @@ def update_live():
             )
 
     if downloaded == 0:
-        print("All sources failed")
+        print("All live sources failed")
+        print("Old live.txt preserved")
         return False
 
     old_channels = load_old_channels()
 
+    # 每个频道最多保留3条候选线路
     candidates = {}
 
     for key, items in groups.items():
         seen = set()
         unique = []
 
-        # 优先检测历史使用线路
         old = old_channels.get(key)
 
         if old:
@@ -375,273 +420,15 @@ def update_live():
             if len(unique) >= MAX_CANDIDATES:
                 break
 
-        candidates[key] = unique
+        if unique:
+            candidates[key] = unique
 
+    # 收集待检测地址
     urls = list(dict.fromkeys(
         url
         for items in candidates.values()
         for _, url in items
     ))
 
-    # 限制检测数量，但不放弃整次更新
-    probe_urls = urls[:MAX_TOTAL_PROBES]
-
-    print("Total candidate URLs:", len(urls))
-    print("URLs to probe:", len(probe_urls))
-
-    results = {}
-
-    with ThreadPoolExecutor(
-        max_workers=MAX_WORKERS
-    ) as executor:
-
-        futures = {
-            executor.submit(probe, url): url
-            for url in probe_urls
-        }
-
-        for future in as_completed(futures):
-            url = futures[future]
-
-            try:
-                results[url] = future.result()
-            except Exception:
-                results[url] = None
-
-    selected = []
-
-    verified = 0
-    fallback = 0
-
-    for key, items in candidates.items():
-        valid = []
-
-        for name, url in items:
-            result = results.get(url)
-
-            if result is None:
-                continue
-
-            valid.append(
-                (
-                    result["score"],
-                    name,
-                    url
-                )
-            )
-
-        if valid:
-            best = max(
-                valid,
-                key=lambda x: x[0]
-            )
-
-            selected.append(
-                (best[1], best[2])
-            )
-
-            verified += 1
-
-        else:
-            # 检测失败，保留历史线路
-            old = old_channels.get(key)
-
-            if old:
-                selected.append(old)
-            elif items:
-                selected.append(items[0])
-
-            fallback += 1
-
-    if not selected:
-        print("No channels selected")
-        return False
-
-    # 防止频道数量异常减少
-    old_count = len(old_channels)
-
-    if old_count > 0:
-        ratio = len(selected) / old_count
-
-        if ratio < MIN_RETENTION_RATIO:
-            print(
-                "Too many channels lost:",
-                ratio
-            )
-            return False
-
-    # 最终再次去重
-    final = {}
-
-    for name, url in selected:
-        key = normalize_name(name)
-
-        if key and key not in final:
-            final[key] = (name, url)
-
-    # 自动分类
-    categories = defaultdict(list)
-
-    for name, url in final.values():
-        category = classify(name)
-
-        categories[category].append(
-            (name, url)
-        )
-
-    category_order = [
-        "央视频道",
-        "卫视频道",
-        "体育频道",
-        "少儿频道",
-        "影视频道",
-        "其他频道"
-    ]
-
-    lines = []
-
-    for category in category_order:
-        items = categories.get(
-            category,
-            []
-        )
-
-        if not items:
-            continue
-
-        lines.append(
-            f"{category},#genre#"
-        )
-
-        for name, url in sorted(
-            items,
-            key=lambda x: x[0]
-        ):
-            lines.append(
-                f"{name},{url}"
-            )
-
-    if not lines:
-        return False
-
-    content = "\n".join(lines) + "\n"
-
-    LIVE.write_text(
-        content,
-        encoding="utf-8"
-    )
-
-    print("Sources downloaded:", downloaded)
-    print("Original entries:", original_count)
-    print("Unique channel groups:", len(groups))
-    print("Streams tested:", len(probe_urls))
-    print("Verified channels:", verified)
-    print("Fallback channels:", fallback)
-    print("Selected channels:", len(final))
-    print("Duplicate channels remaining:", 0)
-    print("Live update completed")
-
-    return True
-
-
-# ==========================================
-# 点播站点去重
-# ==========================================
-
-def deduplicate_sites(sites):
-    result = []
-    seen = set()
-
-    for site in sites:
-        if not isinstance(site, dict):
-            continue
-
-        key = site.get("key")
-
-        if not key:
-            continue
-
-        if key in seen:
-            continue
-
-        seen.add(key)
-        result.append(site)
-
-    return result
-
-
-# ==========================================
-# 更新统一配置
-# ==========================================
-
-def update_official():
-    if not OFFICIAL.exists():
-        raise SystemExit(
-            "official.json not found"
-        )
-
-    with OFFICIAL.open(
-        "r",
-        encoding="utf-8"
-    ) as file:
-        config = json.load(file)
-
-    if not isinstance(config, dict):
-        raise SystemExit(
-            "Invalid official.json"
-        )
-
-    sites = config.get("sites")
-
-    if not isinstance(sites, list) or not sites:
-        raise SystemExit(
-            "Invalid sites"
-        )
-
-    config["sites"] = deduplicate_sites(
-        sites
-    )
-
-    config["lives"] = [
-        {
-            "name": "流星琅琊高清直播",
-            "type": 0,
-            "url": LIVE_URL,
-            "playerType": 1
-        }
-    ]
-
-    OFFICIAL.write_text(
-        json.dumps(
-            config,
-            ensure_ascii=False,
-            indent=2
-        ) + "\n",
-        encoding="utf-8"
-    )
-
-    print("Unified config updated")
-    print("VOD sites:", len(config["sites"]))
-
-
-# ==========================================
-# 主程序
-# ==========================================
-
-def main():
-    print("Starting TVBox unified update")
-
-    live_success = update_live()
-
-    if not live_success:
-        raise SystemExit(
-            "Live update failed. Old files preserved."
-        )
-
-    update_official()
-
-    print("TVBox unified update completed")
-
-
-if __name__ == "__main__":
-    main()
+    # 超过检测上限时不放弃整次更新
+    probe_urls =
