@@ -1,0 +1,47 @@
+{
+  "spider": "http://oss4liview.moji.com/thd_file/2026/12/24/8c3038c1f362ca21a4420512ef464c4d.jpg;md5;d9a7b9f8074eb7fac55ac64a5f045227",
+  "wallpaper": "https://www.loliapi.com/acg/",
+  "sites": [
+    {
+      "key": "Douban",
+      "name": "豆瓣",
+      "type": 3,
+      "api": "csp_NewDouBanGuard",
+      "searchable": 0,
+      "quickSearch": 0,
+      "filterable": 0,
+      "ext": "https://cdn.waimaimingtang.com/file/images/bwc/20260414181247-ae51abfbfe.txt"
+    },
+    {
+      "key": "AiNewGuanYing",
+      "name": "观影4K",
+      "type": 3,
+      "api": "csp_AiNewGuanYingGuard",
+      "searchable": 1,
+      "quickSearch": 1
+    },
+    {
+      "key": "AiNewHuaJuan",
+      "name": "花卷4K",
+      "type": 3,
+      "api": "csp_AiNewHuaJuanGuard",
+      "searchable": 1,
+      "quickSearch": 1
+    },
+    {
+      "key": "AiNewWogg",
+      "name": "玩偶4K",
+      "type": 3,
+      "api": "csp_AiNewWoggGuard",
+      "searchable": 1,
+      "quickSearch": 1
+    }
+  ],
+  "lives": [
+    {
+      "name": "流星琅琊电视直播",
+      "type": 0,
+      "url": "https://raw.githubusercontent.com/liuxinglangya/liuxing-tvbox-source/main/live.txt"
+    }
+  ]
+}
