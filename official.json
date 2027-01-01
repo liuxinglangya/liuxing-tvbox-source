@@ -2680,8 +2680,7 @@
     {
       "name": "流星琅琊高清直播",
       "type": 0,
-      "url": "https://raw.githubusercontent.com/liuxinglangya/liuxing-tvbox-source/main/live.txt",
-      "playerType": 1
+      "url": "https://raw.githubusercontent.com/liuxinglangya/liuxing-tvbox-source/main/live.txt"
     }
   ],
   "homepage": "https://www.tvbox.org",
