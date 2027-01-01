@@ -85,14 +85,12 @@ def normalize(name):
 
 
 def sort_key(name):
-    parts = re.split(
-        r"(\d+)", normalize(name)
-    )
-
     return tuple(
         (0, int(x)) if x.isdigit()
         else (1, x)
-        for x in parts
+        for x in re.split(
+            r"(\d+)", normalize(name)
+        )
     )
 
 
@@ -152,8 +150,7 @@ def download(url):
     )
 
     with urllib.request.urlopen(
-        request,
-        timeout=20
+        request, timeout=20
     ) as response:
         raw = response.read(5242881)
 
