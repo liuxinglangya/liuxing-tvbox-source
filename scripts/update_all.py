@@ -4,11 +4,9 @@ import subprocess
 import time
 import unicodedata
 import urllib.request
-
-from pathlib import Path
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-
+from pathlib import Path
 
 OFFICIAL = Path("official.json")
 LIVE = Path("live.txt")
@@ -150,7 +148,8 @@ def download(url):
     )
 
     with urllib.request.urlopen(
-        request, timeout=20
+        request,
+        timeout=20
     ) as response:
         raw = response.read(5242881)
 
