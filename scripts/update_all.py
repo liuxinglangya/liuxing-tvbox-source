@@ -4,9 +4,11 @@ import subprocess
 import time
 import unicodedata
 import urllib.request
+
+from pathlib import Path
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
+
 
 OFFICIAL = Path("official.json")
 LIVE = Path("live.txt")
@@ -56,6 +58,9 @@ def normalize(name):
 
     text = re.sub(r"[\s_\-]+", "", text)
 
+    if text in ("CCTV4K", "CCTV8K"):
+        return text
+
     match = re.fullmatch(
         r"CCTV0*(\d+)(.*)", text
     )
@@ -86,7 +91,8 @@ def display(name):
     key = normalize(name)
 
     if re.fullmatch(
-        r"CCTV\d+(?:4K|8K|\+)?", key
+        r"CCTV\d+(?:4K|8K|\+)?",
+        key
     ):
         return key
 
@@ -159,11 +165,14 @@ def parse(text):
 def download(url):
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": "Mozilla/5.0"}
+        headers={
+            "User-Agent": "Mozilla/5.0"
+        }
     )
 
     with urllib.request.urlopen(
-        request, timeout=20
+        request,
+        timeout=20
     ) as response:
         raw = response.read(
             5 * 1024 * 1024 + 1
@@ -291,8 +300,7 @@ def update_live():
     for key in ordered:
         cat = category(groups[key][0][0])
 
-        if counts[cat] >= CATEGORY_LIMITS[cat\]:
-            continue
+        if counts[cat] >= CATEGORY_LIMITScontinue
 
         if len(chosen_keys) >= MAX_CHANNELS:
             break
@@ -317,8 +325,7 @@ def update_live():
             else []
         )
 
-        for item in old_items + groups[key\]:
-            if item[1] not in seen:
+        for item in old_items + groupsif item[1] not in seen:
                 seen.add(item[1])
                 items.append(item)
 
@@ -448,7 +455,7 @@ def update_official():
     unique = []
     seen = set()
 
-    for site in config["sites"\]:
+    for site in config["sites"]:
         if (
             isinstance(site, dict)
             and isinstance(site.get("key"), str)
