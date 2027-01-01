@@ -5,9 +5,9 @@ import time
 import unicodedata
 import urllib.request
 
-from pathlib import Path
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 
 LIVE = Path("live.txt")
@@ -277,9 +277,11 @@ def update_live():
                 pool = grouped[key]
 
             for pair in pool:
-                if pair[1] not in [
+                existing_urls = [
                     item[1] for item in choices
-                ]:
+                ]
+
+                if pair[1] not in existing_urls:
                     choices.append(pair)
 
                 if len(choices) == 3:
@@ -329,13 +331,20 @@ def update_live():
     lines = []
 
     for group, _ in CAPS:
-        if outputlines.append(group + ",#genre#")
+        items = output[group]
 
-            for name, url in sorted(
-                output[group],
-                key=lambda pair: order_of(pair[0])
-            ):
-                lines.append(name + "," + url)
+        if not items:
+            continue
+
+        lines.append(group + ",#genre#")
+
+        items = sorted(
+            items,
+            key=lambda pair: order_of(pair[0])
+        )
+
+        for name, url in items:
+            lines.append(name + "," + url)
 
     temporary = LIVE.with_name(
         "live.txt.tmp"
@@ -380,6 +389,7 @@ def update_official():
 
         if (
             isinstance(key, str)
+            and key
             and key not in seen
         ):
             seen.add(key)
