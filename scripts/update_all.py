@@ -5,9 +5,9 @@ import time
 import unicodedata
 import urllib.request
 
+from pathlib import Path
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
 
 
 OFFICIAL = Path("official.json")
