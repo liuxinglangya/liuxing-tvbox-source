@@ -1,0 +1,4 @@
+央视频道,#genre#
+CCTV1,http://8.134.101.151/cctvnews.php?id=cctv1
+CCTV2,http://8.134.101.151/cctvnews.php?id=cctv2
+CCTV3,http://8.134.101.151/cctv3
