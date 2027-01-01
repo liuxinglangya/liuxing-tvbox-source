@@ -1,7 +1,7 @@
 import json
 import re
-import subprocess
 import time
+import subprocess
 import unicodedata
 import urllib.request
 
@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 OFFICIAL = Path("official.json")
 LIVE = Path("live.txt")
 
-LIVE_SOURCES = [
+SOURCES = [
     "http://8.138.7.223/live.txt"
 ]
 
@@ -22,7 +22,7 @@ LIVE_URL = (
     "liuxinglangya/liuxing-tvbox-source/main/live.txt"
 )
 
-CATEGORY_LIMITS = {
+LIMITS = {
     "央视频道": 40,
     "卫视频道": 50,
     "体育频道": 20,
@@ -32,37 +32,26 @@ CATEGORY_LIMITS = {
 }
 
 MAX_CHANNELS = 180
-MIN_CHANNELS = 20
 MAX_CANDIDATES = 3
-MAX_WORKERS = 8
 PROBE_TIMEOUT = 6
-
-SCHEMES = (
-    "http://",
-    "https://",
-    "rtmp://",
-    "rtsp://",
-    "rtp://",
-    "udp://"
-)
 
 
 def normalize(name):
-    text = unicodedata.normalize(
+    name = unicodedata.normalize(
         "NFKC", name
     ).strip().upper()
 
-    text = text.replace(
+    name = name.replace(
         "中央电视台", "CCTV"
     ).replace("央视", "CCTV")
 
-    text = re.sub(r"[\s_\-]+", "", text)
+    name = re.sub(r"[\s_-]+", "", name)
 
-    if text in ("CCTV4K", "CCTV8K"):
-        return text
+    if name in ("CCTV4K", "CCTV8K"):
+        return name
 
     match = re.fullmatch(
-        r"CCTV0*(\d+)(.*)", text
+        r"CCTV0*(\d+)(.*)", name
     )
 
     if match:
@@ -81,22 +70,10 @@ def normalize(name):
         return "CCTV" + number
 
     return re.sub(
-        r"(超清|高清|标清|1080P|720P|HD|SD)$",
+        r"(高清|超清|标清|1080P|720P|HD|SD)$",
         "",
-        text
+        name
     )
-
-
-def display(name):
-    key = normalize(name)
-
-    if re.fullmatch(
-        r"CCTV\d+(?:4K|8K|\+)?",
-        key
-    ):
-        return key
-
-    return name.strip()
 
 
 def sort_key(name):
@@ -118,70 +95,60 @@ def category(name):
     if "卫视" in name:
         return "卫视频道"
 
-    if any(
-        x in name
-        for x in ("体育", "足球", "篮球")
-    ):
+    if any(x in name for x in ("体育", "足球", "篮球")):
         return "体育频道"
 
-    if any(
-        x in name
-        for x in ("少儿", "卡通", "动画")
-    ):
+    if any(x in name for x in ("少儿", "卡通", "动画")):
         return "少儿频道"
 
-    if any(
-        x in name
-        for x in ("电影", "影视", "剧场")
-    ):
+    if any(x in name for x in ("电影", "影视", "剧场")):
         return "影视频道"
 
     return "其他频道"
 
 
 def parse(text):
-    output = []
+    result = []
 
     for line in text.splitlines():
         line = line.strip()
 
-        if not line or line.startswith("#"):
+        if not line or "," not in line:
             continue
 
-        if "," not in line:
-            continue
+        name, url = line.split(",", 1)
 
-        name, url = (
-            x.strip()
-            for x in line.split(",", 1)
-        )
+        name = name.strip()
+        url = url.strip()
 
-        if name and url.lower().startswith(SCHEMES):
-            output.append((name, url))
+        if url.startswith((
+            "http://",
+            "https://",
+            "rtmp://",
+            "rtsp://",
+            "rtp://",
+            "udp://"
+        )):
+            result.append((name, url))
 
-    return output
+    return result
 
 
 def download(url):
     request = urllib.request.Request(
         url,
-        headers={
-            "User-Agent": "Mozilla/5.0"
-        }
+        headers={"User-Agent": "Mozilla/5.0"}
     )
 
     with urllib.request.urlopen(
-        request,
-        timeout=20
+        request, timeout=20
     ) as response:
-        raw = response.read(
-            5 * 1024 * 1024 + 1
-        )
+        data = response.read(5242881)
 
-    if len(raw) > 5 * 1024 * 1024:
+    if len(data) > 5242880:
         raise ValueError("Source too large")
 
-    return raw.decode(
+    return data.decode(
         "utf-8-sig",
         errors="replace"
     )
@@ -190,35 +157,31 @@ def download(url):
 def probe(url):
     start = time.monotonic()
 
-    command = [
-        "ffprobe",
-        "-v", "error",
-        "-show_entries",
-        "stream=codec_type,width,height",
-        "-of", "json",
-        url
-    ]
-
     try:
-        process = subprocess.run(
-            command,
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v", "error",
+                "-show_entries",
+                "stream=codec_type,width,height",
+                "-of", "json",
+                url
+            ],
             capture_output=True,
             text=True,
             timeout=PROBE_TIMEOUT
         )
 
-        if process.returncode != 0:
+        if result.returncode != 0:
             return None
 
-        streams = json.loads(
-            process.stdout
-        ).get("streams", [])
+        data = json.loads(result.stdout)
 
         pixels = max(
             (
                 int(s.get("width") or 0)
                 * int(s.get("height") or 0)
-                for s in streams
+                for s in data.get("streams", [])
                 if s.get("codec_type") == "video"
             ),
             default=0
@@ -246,30 +209,23 @@ def update_live():
     groups = defaultdict(list)
     downloaded = 0
 
-    for source in LIVE_SOURCES:
+    for source in SOURCES:
         try:
-            entries = parse(download(source))
+            channels = parse(download(source))
 
-            if entries:
+            if channels:
                 downloaded += 1
 
-            for name, url in entries:
+            for name, url in channels:
                 groups[normalize(name)].append(
                     (name, url)
                 )
 
         except Exception as error:
-            print(
-                "Source failed:",
-                source,
-                error,
-                flush=True
-            )
+            print("Download failed:", error)
 
-    if not downloaded:
-        raise RuntimeError(
-            "No source downloaded; old files preserved"
-        )
+    if downloaded == 0:
+        raise RuntimeError("All sources failed")
 
     previous = {}
 
@@ -284,100 +240,92 @@ def update_live():
                 (name, url)
             )
 
-    ordered = sorted(
+    keys = sorted(
         groups,
         key=lambda key: (
-            list(CATEGORY_LIMITS).index(
+            list(LIMITS).index(
                 category(groups[key][0][0])
             ),
             sort_key(key)
         )
     )
 
-    chosen_keys = []
+    chosen = []
     counts = defaultdict(int)
 
-    for key in ordered:
-        cat = category(groups[key][0][0])
+    for key in keys:
+        group = category(groups[key][0][0])
 
-        if counts[cat] >= CATEGORY_LIMITScontinue
+        if counts[group] >= LIMITScontinue
 
-        if len(chosen_keys) >= MAX_CHANNELS:
+        if len(chosen) >= MAX_CHANNELS:
             break
 
-        chosen_keys.append(key)
-        counts[cat] += 1
+        chosen.append(key)
+        counts[group] += 1
 
-    if len(chosen_keys) < MIN_CHANNELS:
-        raise RuntimeError(
-            "Too few channel groups; old files preserved"
-        )
+    if len(chosen) < 20:
+        raise RuntimeError("Too few channels")
 
     candidates = {}
 
-    for key in chosen_keys:
+    for key in chosen:
         items = []
         seen = set()
 
-        old_items = (
-            [previous[key]]
-            if key in previous
-            else []
-        )
+        if key in previous:
+            old = previous[key]
+            items.append(old)
+            seen.add(old[1])
 
-        for item in old_items + groupsif item[1] not in seen:
-                seen.add(item[1])
-                items.append(item)
+        for name, url in groupsif url in seen:
+                continue
 
             if len(items) >= MAX_CANDIDATES:
                 break
+
+            seen.add(url)
+            items.append((name, url))
 
         candidates[key] = items
 
     urls = list(dict.fromkeys(
         url
         for items in candidates.values()
-        for _, url in items
+        for name, url in items
     ))
-
-    print(
-        "Streams to probe:",
-        len(urls),
-        flush=True
-    )
 
     scores = {}
 
-    with ThreadPoolExecutor(
-        max_workers=MAX_WORKERS
-    ) as executor:
-
+    with ThreadPoolExecutor(max_workers=8) as executor:
         futures = {
             executor.submit(probe, url): url
             for url in urls
         }
 
         for future in as_completed(futures):
-            scores[futures[future]] = future.result()
+            url = futures[future]
+            scores[url] = future.result()
 
     selected = []
-    verified = 0
 
-    for key in chosen_keys:
+    for key in chosen:
         items = candidates[key]
 
-        valid = [
-            (scores[url], name, url)
-            for name, url in items
-            if scores.get(url) is not None
-        ]
+        valid = []
+
+        for name, url in items:
+            score = scores.get(url)
+
+            if score is not None:
+                valid.append((score, name, url))
 
         if valid:
-            _, name, url = max(
+            best = max(
                 valid,
                 key=lambda item: item[0]
             )
-            verified += 1
+            name, url = best[1], best[2]
         else:
             name, url = previous.get(
                 key,
@@ -389,36 +337,35 @@ def update_live():
     sections = defaultdict(list)
 
     for name, url in selected:
-        sections[category(name)].append(
-            (display(name), url)
-        )
+        group = category(name)
+
+        if normalize(name).startswith("CCTV"):
+            name = normalize(name)
+
+        sections[group].append((name, url))
 
     lines = []
-    count = 0
+    total = 0
 
-    for cat in CATEGORY_LIMITS:
+    for group in LIMITS:
         items = sorted(
-            sections[cat],
+            sections[group],
             key=lambda item: sort_key(item[0])
         )
 
         if not items:
             continue
 
-        lines.append(cat + ",#genre#")
+        lines.append(group + ",#genre#")
 
         for name, url in items:
             lines.append(name + "," + url)
-            count += 1
+            total += 1
 
-    if not MIN_CHANNELS <= count <= MAX_CHANNELS:
-        raise RuntimeError(
-            "Invalid output channel count; old files preserved"
-        )
+    if not 20 <= total <= MAX_CHANNELS:
+        raise RuntimeError("Invalid channel count")
 
-    temporary = LIVE.with_name(
-        "live.txt.tmp"
-    )
+    temporary = LIVE.with_name("live.txt.tmp")
 
     temporary.write_text(
         "\n".join(lines) + "\n",
@@ -427,47 +374,43 @@ def update_live():
 
     temporary.replace(LIVE)
 
-    print(
-        "Sources downloaded:", downloaded,
-        "Unique channels:", count,
-        "Verified:", verified,
-        "Fallback:", count - verified,
-        flush=True
-    )
+    print("Downloaded sources:", downloaded)
+    print("Original channel groups:", len(groups))
+    print("Streams tested:", len(urls))
+    print("Final channels:", total)
+    print("Live update completed")
 
 
 def update_official():
     config = json.loads(
-        OFFICIAL.read_text(
-            encoding="utf-8-sig"
-        )
+        OFFICIAL.read_text(encoding="utf-8-sig")
     )
 
-    if (
-        not isinstance(config, dict)
-        or not isinstance(config.get("sites"), list)
-        or not config["sites"]
-    ):
-        raise ValueError(
-            "Invalid official.json sites"
-        )
+    if not isinstance(config, dict):
+        raise ValueError("Invalid configuration")
+
+    sites = config.get("sites")
+
+    if not isinstance(sites, list) or not sites:
+        raise ValueError("Invalid sites")
 
     unique = []
     seen = set()
 
-    for site in config["sites"]:
-        if (
-            isinstance(site, dict)
-            and isinstance(site.get("key"), str)
-            and site["key"] not in seen
-        ):
-            seen.add(site["key"])
-            unique.append(site)
+    for site in sites:
+        if not isinstance(site, dict):
+            continue
+
+        key = site.get("key")
+
+        if not key or key in seen:
+            continue
+
+        seen.add(key)
+        unique.append(site)
 
     if not unique:
-        raise ValueError(
-            "No valid VOD sites"
-        )
+        raise ValueError("No valid sites")
 
     config["sites"] = unique
 
@@ -495,27 +438,17 @@ def update_official():
 
     temporary.replace(OFFICIAL)
 
-    print(
-        "VOD sites:",
-        len(unique),
-        "Unified config updated",
-        flush=True
-    )
+    print("VOD sites:", len(unique))
+    print("Unified configuration updated")
 
 
 def main():
-    print(
-        "Starting unified update",
-        flush=True
-    )
+    print("Starting TVBox update")
 
     update_live()
     update_official()
 
-    print(
-        "Update completed",
-        flush=True
-    )
+    print("Update completed")
 
 
 if __name__ == "__main__":
