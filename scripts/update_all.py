@@ -301,7 +301,7 @@ def update_live():
                 if score is not None
             ]
 
-                        if valid:
+                                    if valid:
                 valid.sort(
                     key=lambda item: item[0],
                     reverse=True
@@ -338,7 +338,10 @@ def update_live():
             else:
                 label = name
 
+            output[group].append((label, url))
             total += 1
+
+
 
     if total < 20 or total > 180:
         raise RuntimeError(
@@ -349,6 +352,7 @@ def update_live():
 
     for group, _ in CAPS:
         items = output[group]
+
 
         if not items:
             continue
