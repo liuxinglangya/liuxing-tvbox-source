@@ -2676,8 +2676,7 @@
       }
     }
   ],
-  "lives": [
-    {
+  
       "lives": [
   {
     "name": "流星琅琊高清直播",
@@ -2685,6 +2684,7 @@
     "url": "https://liuxinglangya.github.io/liuxing-tvbox-source/live.txt"
   }
 ],
+
 
   "homepage": "https://www.tvbox.org",
   "warning": "聚合自公开接口，自动筛选；若部分站失效请换多仓或单线路。仅供学习交流。",
