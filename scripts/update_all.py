@@ -17,10 +17,8 @@ SOURCES = [
     "http://8.138.7.223/live.txt"
 ]
 
-LIVE_URL = (
-    "https://raw.githubusercontent.com/"
-    "liuxinglangya/liuxing-tvbox-source/main/live.txt"
-)
+LIVE_URL = "https://liuxinglangya.github.io/liuxing-tvbox-source/live.txt"
+
 
 CAPS = [
     ("央视频道", 40),
