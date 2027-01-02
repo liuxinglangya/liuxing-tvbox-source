@@ -301,46 +301,43 @@ def update_live():
                 if score is not None
             ]
 
-            if valid:
-    valid.sort(
-        key=lambda item: item[0],
-        reverse=True
-    )
+                        if valid:
+                valid.sort(
+                    key=lambda item: item[0],
+                    reverse=True
+                )
 
-    name, primary_url = valid[0][1]
+                name, primary_url = valid[0][1]
+                verified += 1
 
-    backup_url = None
+                backup_url = None
 
-    if len(valid) > 1:
-        backup_url = valid[1][1][1]
+                if len(valid) > 1:
+                    backup_url = valid[1][1][1]
 
-    verified += 1
+            else:
+                name, primary_url = old.get(
+                    key,
+                    choices[0]
+                )
 
-else:
-    name, primary_url = old.get(
-        key,
-        choices[0]
-    )
+                backup_url = None
 
-    backup_url = None
+                for candidate_name, candidate_url in choices:
+                    if candidate_url != primary_url:
+                        backup_url = candidate_url
+                        break
 
-    for candidate_name, candidate_url in choices:
-        if candidate_url != primary_url:
-            backup_url = candidate_url
-            break
-
-if backup_url:
-    url = primary_url + "#" + backup_url
-else:
-    url = primary_url
-
+            if backup_url:
+                url = primary_url + "#" + backup_url
+            else:
+                url = primary_url
 
             if key_of(name).startswith("CCTV"):
                 label = key_of(name)
             else:
                 label = name
 
-            output[group].append((label, url))
             total += 1
 
     if total < 20 or total > 180:
