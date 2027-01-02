@@ -301,7 +301,7 @@ def update_live():
                 if score is not None
             ]
 
-                                    if valid:
+            if valid:
                 valid.sort(
                     key=lambda item: item[0],
                     reverse=True
